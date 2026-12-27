@@ -6,7 +6,7 @@ on:
 jobs:
   profile:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +50,7 @@ jobs:
                   print(stat)
           PY
       - name: Cold index with snapshot
-        run: /usr/bin/time -v python /tmp/profile.py cold trace 2>&1 | tee /tmp/cold.txt
+        run: /usr/bin/time -v python /tmp/profile.py cold 2>&1 | tee /tmp/cold.txt
       - name: Warm cache first pass
         run: /usr/bin/time -v python /tmp/profile.py warm 2>&1 | tee /tmp/warm1.txt
       - name: Warm cache second pass
