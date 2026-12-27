@@ -1,0 +1,62 @@
+name: Profile Azure baseline
+on:
+  push:
+    branches: [profile/azure-baseline]
+    paths: [.github/workflows/profile-azure-baseline.yml]
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: profile/azure-baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare
+        run: |
+          python -m pip install -e .
+          git clone --depth 1 https://github.com/Azure/azure-sdk-for-python.git /tmp/azure
+          echo "wirecheck $(git rev-parse HEAD)"
+          echo "azure $(git -C /tmp/azure rev-parse HEAD)"
+          echo "python files $(find /tmp/azure -name '*.py' | wc -l)"
+          du -sh /tmp/azure
+          cat > /tmp/profile.py <<'PY'
+          import resource, sys, time, tracemalloc
+          from pathlib import Path
+          from wirecheck.config import load_config
+          from wirecheck.index import build_index
+          root=Path('/tmp/azure')
+          mode=sys.argv[1]
+          trace=len(sys.argv)>2 and sys.argv[2]=='trace'
+          if trace: tracemalloc.start(10)
+          start=time.perf_counter()
+          cfg=load_config(root)
+          index=build_index(root, cfg, use_cache=(mode=='warm'))
+          elapsed=time.perf_counter()-start
+          peak_kb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+          print(f"RESULT mode={mode} trace={trace} elapsed_s={elapsed:.2f} peak_rss_mb={peak_kb/1024:.1f}")
+          for attr in ('modules','by_name','files','symbols'):
+              value=getattr(index,attr,None)
+              if value is not None:
+                  try: print(attr, len(value))
+                  except TypeError: pass
+          if trace:
+              current,peak=tracemalloc.get_traced_memory()
+              print(f"tracemalloc current_mb={current/1048576:.1f} peak_mb={peak/1048576:.1f}")
+              snap=tracemalloc.take_snapshot()
+              for stat in snap.statistics('lineno')[:25]:
+                  print(stat)
+          PY
+      - name: Cold index with snapshot
+        run: /usr/bin/time -v python /tmp/profile.py cold trace 2>&1 | tee /tmp/cold.txt
+      - name: Warm cache first pass
+        run: /usr/bin/time -v python /tmp/profile.py warm 2>&1 | tee /tmp/warm1.txt
+      - name: Warm cache second pass
+        run: /usr/bin/time -v python /tmp/profile.py warm 2>&1 | tee /tmp/warm2.txt
+      - name: Summary
+        if: always()
+        run: |
+          grep -h '^RESULT\|Maximum resident\|Elapsed (wall' /tmp/cold.txt /tmp/warm1.txt /tmp/warm2.txt || true
+          grep -h '^RESULT' /tmp/cold.txt /tmp/warm1.txt /tmp/warm2.txt >> "$GITHUB_STEP_SUMMARY" || true
